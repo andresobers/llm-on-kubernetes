@@ -1,0 +1,86 @@
+# Ollama on Kubernetes — manifests
+#
+# Runs Ollama (DeepSeek-R1 1.5B) on a single-node minikube cluster.
+# Live setup: EC2 t3.medium (2 vCPU / 4 GB RAM), Ubuntu, minikube with the
+# docker driver, Kubernetes v1.37.0.
+#
+# NOTE: this manifest was reconstructed from the build log (Nov 15, 2026)
+# because the EC2 instance is currently stopped and the live file could not
+# be pulled. It matches the documented configuration: namespace ai-lab,
+# ollama/ollama:latest, ClusterIP on 11434, 20Gi PVC at /root/.ollama,
+# rollout maxSurge 0 / maxUnavailable 1, limits cpu 2 / memory 2Gi.
+# If the live file differs when the instance is next up, the live file wins.
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-lab
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ollama-data
+  namespace: ai-lab
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama
+  namespace: ai-lab
+spec:
+  replicas: 1
+  # On a 2-vCPU node, a rolling update with the default maxSurge 1 left the
+  # new pod Pending ("Insufficient cpu") because the old pod was still
+  # running. maxSurge 0 / maxUnavailable 1 terminates the old pod first.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: ollama
+  template:
+    metadata:
+      labels:
+        app: ollama
+    spec:
+      containers:
+        - name: ollama
+          image: ollama/ollama:latest
+          ports:
+            - containerPort: 11434
+          resources:
+            requests:
+              cpu: "1"
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          volumeMounts:
+            - name: ollama-data
+              mountPath: /root/.ollama
+      volumes:
+        - name: ollama-data
+          persistentVolumeClaim:
+            claimName: ollama-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: ai-lab
+spec:
+  type: ClusterIP
+  selector:
+    app: ollama
+  ports:
+    - port: 11434
+      targetPort: 11434
